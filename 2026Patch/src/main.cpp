@@ -38,8 +38,9 @@ static DWORD WINAPI InitializePatch(void* parameter) {
     std::wstring configPath = directory + L"\\2026patch.ini";
     if (GetFileAttributesW(configPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         wchar_t exePath[MAX_PATH]{};
-        if (GetModuleFileNameW(nullptr, exePath, MAX_PATH)) {
-            const std::wstring exe(exePath);
+        const DWORD exeLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        if (exeLength && exeLength < MAX_PATH) {
+            const std::wstring exe(exePath, exeLength);
             const auto exeSeparator = exe.find_last_of(L"\\/");
             if (exeSeparator != std::wstring::npos) {
                 const std::wstring candidate = exe.substr(0, exeSeparator) + L"\\2026patch.ini";

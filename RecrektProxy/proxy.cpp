@@ -774,12 +774,13 @@ static LONG CALLBACK ArenaFaultHandler(EXCEPTION_POINTERS* ep) {
         ReadProcessMemory(GetCurrentProcess(), (LPCVOID)fault, instruction, sizeof(instruction), &read);
         MemoryOperand operand;
         if (read >= 2 && DecodeMemoryOperand(instruction, (size_t)read, operand)) {
-            DWORD64* base = operand.base >= 0 ? RegisterByNumber(ep->ContextRecord, operand.base) : nullptr;
+            DWORD64* baseRegister =
+                operand.base >= 0 ? RegisterByNumber(ep->ContextRecord, operand.base) : nullptr;
             DWORD64* index =
                 operand.index >= 0 ? RegisterByNumber(ep->ContextRecord, operand.index) : nullptr;
             uintptr_t effective = 0;
-            if (base) {
-                effective += (uintptr_t)*base;
+            if (baseRegister) {
+                effective += (uintptr_t)*baseRegister;
             }
             if (index) {
                 effective += (uintptr_t)*index * (uintptr_t)operand.scale;
@@ -791,16 +792,16 @@ static LONG CALLBACK ArenaFaultHandler(EXCEPTION_POINTERS* ep) {
                 // bigger than the small constants that take part in the address.
                 // The index can only carry the offset when the scale is one, or
                 // the address would move by the wrong multiple.
-                const uintptr_t baseValue = base ? (uintptr_t)*base : 0;
+                const uintptr_t baseValue = baseRegister ? (uintptr_t)*baseRegister : 0;
                 const uintptr_t indexValue = index ? (uintptr_t)*index : 0;
-                const bool baseIsStale = base && baseValue > 0 && baseValue < kArenaSize;
+                const bool baseIsStale = baseRegister && baseValue > 0 && baseValue < kArenaSize;
                 const bool indexIsStale =
                     index && operand.scale == 1 && indexValue > 0 && indexValue < kArenaSize;
                 DWORD64* chosen = nullptr;
                 if (baseIsStale && indexIsStale) {
-                    chosen = baseValue >= indexValue ? base : index;
+                    chosen = baseValue >= indexValue ? baseRegister : index;
                 } else if (baseIsStale) {
-                    chosen = base;
+                    chosen = baseRegister;
                 } else if (indexIsStale) {
                     chosen = index;
                 }
@@ -1025,7 +1026,6 @@ static DWORD WINAPI FaultLogThread(LPVOID) {
             Sleep(5);
         }
     }
-    return 0;
 }
 
 static LONG CALLBACK CrashWatch(EXCEPTION_POINTERS* ep) {
@@ -1260,7 +1260,7 @@ static DWORD WINAPI BootstrapThread(LPVOID) {
             });
 
             if (modules.empty()) {
-                Log("no modules found in %ls; client is running unpatched", modulesDir.c_str());
+                Log("no modules found in preserve\\modules; client is running unpatched");
                 return 0;
             }
 
@@ -1391,7 +1391,9 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
 
         g_protectorBase = (uintptr_t)LoadLibraryW(subPath.c_str());
         if (!g_protectorBase) {
-            Log("FATAL: protector not found or failed to load (error %lu)", GetLastError());
+            const DWORD error = GetLastError();
+            DisarmArenaWatchpoint();
+            Log("FATAL: protector not found or failed to load (error %lu)", error);
             return FALSE; // fail closed; the client cannot run without its protector
         }
         Log("protector loaded at 0x%llX", (unsigned long long)g_protectorBase);

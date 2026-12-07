@@ -1,7 +1,9 @@
 #pragma once
 
 #include <windows.h>
+#include <charconv>
 #include <fstream>
+#include <system_error>
 #include "NetworkConfig.h"
 
 namespace RR::Config {
@@ -52,6 +54,31 @@ namespace RR::Config {
         return true;
     }
 
+    // Strictly parse an optional integer. Blank retains native screen-sharing
+    // presets; every non-empty malformed value is rejected rather than silently
+    // becoming zero or a truncated number through Win32 profile conversion.
+    inline bool ParseFramesPerSecond(const std::string& text, int& value) {
+        const auto first = text.find_first_not_of(" \t\r\n\f\v");
+        if (first == std::string::npos) {
+            value = 0;
+            return true;
+        }
+        const auto last = text.find_last_not_of(" \t\r\n\f\v");
+        const std::string trimmed = text.substr(first, last - first + 1);
+        if (trimmed.find('\0') != std::string::npos) {
+            return false;
+        }
+        int parsed = 0;
+        const char* begin = trimmed.data();
+        const char* end = begin + trimmed.size();
+        const auto result = std::from_chars(begin, end, parsed);
+        if (result.ec != std::errc() || result.ptr != end || parsed < 0 || parsed > 60) {
+            return false;
+        }
+        value = parsed;
+        return true;
+    }
+
     // The file itself must exist, but ApiHost and ServerDomain can be omitted
     // independently. Validate supplied values before installing any hooks; avoid
     // silently mixing a mistyped operator endpoint with the client's fallback.
@@ -94,10 +121,13 @@ namespace RR::Config {
                     "true or false.";
             return false;
         }
-        settings.framesPerSecond =
-            static_cast<int>(GetPrivateProfileIntW(L"config", L"FramesPerSecond", 0, path.c_str()));
-        if (settings.framesPerSecond < 0 || settings.framesPerSecond > 60) {
-            error = "FramesPerSecond must be between 0 and 60 (0 retains the client presets).";
+        std::string framesPerSecondText;
+        if (!ReadIni(path, L"FramesPerSecond", framesPerSecondText)) {
+            error = "FramesPerSecond contains invalid text or is too long.";
+            return false;
+        }
+        if (!ParseFramesPerSecond(framesPerSecondText, settings.framesPerSecond)) {
+            error = "FramesPerSecond must be an integer between 0 and 60 (0 retains the client presets).";
             return false;
         }
         // The developer launcher override is process-local and applied after the

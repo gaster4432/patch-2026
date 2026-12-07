@@ -425,7 +425,7 @@ types. `format.ps1` covers first-party patch code and excludes deps.
 labels and line-by-line narration; retain detailed comments on measured behavior,
 ABI/layout assumptions, resource ownership, scope and failure handling. Keep
 MinHook's license/upstream formatting, blank operator defaults, native FPS defaults
-and the explicit five-file distribution boundary intact.
+and the explicit eight-file distribution boundary intact.
 
 
 ## Recorded verification and investigation evidence

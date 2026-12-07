@@ -824,10 +824,13 @@ namespace RR::Patches {
         // the managed reference also requires IL2CPP's write barrier; a raw field
         // store alone can make the new object invisible to the collector.
         // C++ catch contains C++ failures here, not access violations under /EHsc.
+        if (!request) {
+            return sendOriginal(request, method);
+        }
         try {
             auto field = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(request) +
                                                   RR::Offsets::HTTPRequest::Uri);
-            if (request && *field) {
+            if (*field) {
                 std::string url;
                 if (StringUtf8(uriString(*field, nullptr), url)) {
                     const bool rewritten = networkConfig.Rewrite(url);
