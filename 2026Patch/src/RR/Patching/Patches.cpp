@@ -19,6 +19,10 @@
 #include "Patches.h"
 #include "../../Utils/deps/minhook/include/MinHook.h"
 
+// MinHook internal diagnostic accessor from buffer.c; intentionally kept out
+// of its public header.
+extern "C" ULONG_PTR MinHookLastTrampoline();
+
 namespace RR::Patches {
 
     using PatchLogging::Log;
@@ -915,16 +919,71 @@ namespace RR::Patches {
     static bool ImageVerify(void* data, void*, void*) {
         return data != nullptr;
     }
+    struct HookTargetMemory {
+        unsigned char bytes[32]{};
+        SIZE_T read = 0;
+        MEMORY_BASIC_INFORMATION region{};
+        SIZE_T queried = 0;
+    };
+    static HookTargetMemory InspectHookTarget(void* target) {
+        // Diagnostics only: MinHook's unsupported-function result depends on the
+        // target prologue. Reading the bytes and their region never changes them.
+        HookTargetMemory memory;
+        ReadProcessMemory(GetCurrentProcess(), target, memory.bytes, sizeof(memory.bytes), &memory.read);
+        memory.queried = VirtualQuery(target, &memory.region, sizeof(memory.region));
+        return memory;
+    }
+    static void LogHookTarget(const char* name, void* target, const HookTargetMemory& memory) {
+        static const char digits[] = "0123456789ABCDEF";
+        char hex[sizeof(memory.bytes) * 3 + 1]{};
+        size_t length = 0;
+        for (SIZE_T i = 0; i < memory.read; ++i) {
+            hex[length++] = digits[memory.bytes[i] >> 4];
+            hex[length++] = digits[memory.bytes[i] & 0xF];
+            hex[length++] = ' ';
+        }
+        if (length) {
+            --length;
+        }
+        hex[length] = 0;
+        const auto address = reinterpret_cast<uintptr_t>(target);
+        if (memory.queried) {
+            const auto base = reinterpret_cast<uintptr_t>(memory.region.BaseAddress);
+            Log("[HookDiag] %s target=%llX region=%llX-%llX size=%llX state=%lX protection=%lX type=%lX "
+                "read=%llX bytes=%s",
+                name, static_cast<unsigned long long>(address), static_cast<unsigned long long>(base),
+                static_cast<unsigned long long>(base + memory.region.RegionSize),
+                static_cast<unsigned long long>(memory.region.RegionSize),
+                static_cast<unsigned long>(memory.region.State),
+                static_cast<unsigned long>(memory.region.Protect),
+                static_cast<unsigned long>(memory.region.Type), static_cast<unsigned long long>(memory.read),
+                hex);
+        } else {
+            Log("[HookDiag] %s target=%llX region=unavailable protection=unavailable read=%llX bytes=%s",
+                name, static_cast<unsigned long long>(address), static_cast<unsigned long long>(memory.read),
+                hex);
+        }
+        const auto trampoline = MinHookLastTrampoline();
+        if (trampoline) {
+            Log("[HookDiag] %s trampoline=%llX distance=%lld", name,
+                static_cast<unsigned long long>(trampoline),
+                static_cast<long long>(trampoline) - static_cast<long long>(address));
+        } else {
+            Log("[HookDiag] %s trampoline=unavailable", name);
+        }
+    }
     static bool Hook(uintptr_t rva, void* callback, void** original, const char* name) {
         // Create and queue only; callbacks must not run while their dependencies
         // are still being resolved. Initialize applies the queue at the end.
         // Failure before application removes created hooks via MH_Uninitialize.
         auto target = reinterpret_cast<void*>(game + rva);
+        const HookTargetMemory memory = InspectHookTarget(target);
         auto result = MH_CreateHook(target, callback, original);
         if (result == MH_OK) {
             result = MH_QueueEnableHook(target);
         }
         if (result != MH_OK) {
+            LogHookTarget(name, target, memory);
             Log("[Hook] %s failed status=%d", name, result);
         } else {
             LogVerbose("[Hook] %s rva=%llX status=%d", name, rva, result);
